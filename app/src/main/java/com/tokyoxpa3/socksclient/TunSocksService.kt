@@ -1112,9 +1112,15 @@ class TunSocksService : VpnService() {
                     ds.close()
                     return -1
                 }
+                // 12-15 修 fd 洩漏：fromXxxSocket 回傳的是 dup 出來的「第二份」fd。舊寫法 detachFd 後
+                // 只關原本的 ds，dup 那份沒人關 → socket 永遠不放（實測 100 條 UDP 閒置回收後仍留 100 個，
+                // 綁著臨時埠、沒人讀，久了就佔到區網快傳的 45454）。現在 pfd 跟 ds 一起保管、一起關。
                 val pfd = ParcelFileDescriptor.fromDatagramSocket(ds)
-                val fd = pfd.detachFd()
-                activeSockets[fd] = ds
+                val fd = pfd.fd
+                val owner = ds
+                activeSockets[fd] = AutoCloseable {
+                    try { pfd.close() } finally { owner.close() }
+                }
                 pending = null   // fd 已交出，生命週期改由 activeSockets 管理
                 fd
             } else {
@@ -1130,9 +1136,15 @@ class TunSocksService : VpnService() {
                 }
                 socket.tcpNoDelay = true
                 socket.connect(InetSocketAddress(host, port), 5000)
+                // 12-15 修 fd 洩漏：fromXxxSocket 回傳的是 dup 出來的「第二份」fd。舊寫法 detachFd 後
+                // 只關原本的 socket，dup 那份沒人關 → socket 永遠不放（實測 100 條 UDP 閒置回收後仍留 100 個，
+                // 綁著臨時埠、沒人讀，久了就佔到區網快傳的 45454）。現在 pfd 跟 socket 一起保管、一起關。
                 val pfd = ParcelFileDescriptor.fromSocket(socket)
-                val fd = pfd.detachFd()
-                activeSockets[fd] = socket
+                val fd = pfd.fd
+                val owner = socket
+                activeSockets[fd] = AutoCloseable {
+                    try { pfd.close() } finally { owner.close() }
+                }
                 pending = null   // fd 已交出，生命週期改由 activeSockets 管理
                 fd
             }

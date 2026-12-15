@@ -41,3 +41,8 @@
 
 ## 已知問題
 - 無。
+
+## 12-15 修 socket 洩漏（區網快傳 45454 被佔的真因）
+- 真因：createProtectedSocket 用 ParcelFileDescriptor.fromDatagramSocket/fromSocket（會 dup 一份 fd），detachFd 後只關原本的 Java socket，dup 那份沒人關 → 每條連線漏一個綁著臨時埠的 socket。Moto 臨時埠 37000–50000，漏久了佔到 45454，區網快傳綁不上；沒人讀，被區網廣播塞滿 2MB。
+- 實測（Moto，隧道接 X200 Pro）：送 100 條 UDP、等閒置回收 6 分半 → 舊版 UDP socket 105 個全留著；修後 0 個。
+- 修法：pfd 與 Java socket 一起保管一起關；另外 relay UDP socket 設 SO_REUSEADDR 並 connect 到 relay（不收區網廣播、不擋同埠 App）。
