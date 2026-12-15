@@ -455,6 +455,11 @@ static void *udp_session_thread(void *arg) {
         if (rfd < 0) goto fail;
         if (!g.running) { fail_code = SE_EVENT_NONE; goto fail; }
         set_nonblocking(rfd);
+        // 12-15：relay socket 綁 0.0.0.0:臨時埠、又沒 connect，會收到區網任何送到這個埠的封包
+        // （例如區網快傳的 UDP 45454 廣播），還會讓同埠的 App bind 失敗。connect 到 relay 後，
+        // 核心只把 relay 回來的封包交給它；搭配 Java 端 SO_REUSEADDR，別的 App 也綁得上同一埠。
+        if (connect(rfd, (struct sockaddr *)&relay, relay_len) < 0)
+            LOGE("relay connect 失敗（改回未 connect）: %s", strerror(errno));
     } else {
         // UDP-in-TCP：初始化 frame 串流的收發緩衝
         sess->udp_tcp = 1;
@@ -675,7 +680,8 @@ void udp_handle_event(udp_sess_t *sess, uint32_t ev, time_t now, int is_relay) {
             ssize_t r = recvfrom(sess->relay_fd, buf, sizeof buf, 0, NULL, NULL);
             if (r > 0) {
                 handle_relay_udp(sess, buf, r);
-            } else if (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+            } else if (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != ECONNREFUSED) {
+                // ECONNREFUSED：connect 過的 UDP 收到 ICMP 不可達，未 connect 時本來就看不到，照舊不斷線
                 fatal = 1;
             }
         }

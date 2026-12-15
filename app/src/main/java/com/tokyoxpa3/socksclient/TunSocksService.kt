@@ -1101,7 +1101,9 @@ class TunSocksService : VpnService() {
         var pending: AutoCloseable? = null
         return try {
             if (isUdp) {
-                val ds = DatagramSocket()
+                // SO_REUSEADDR：這是臨時埠，可能剛好撞到別的 App 固定要用的埠（例：區網快傳 45454），
+                // 讓對方（也設 reuse）還綁得上；原生端會 connect 到 relay，不會搶走對方的封包。
+                val ds = DatagramSocket(null).apply { reuseAddress = true; bind(InetSocketAddress(0)) }
                 pending = ds
                 ds.receiveBufferSize = SOCKET_BUFFER_SIZE
                 ds.sendBufferSize = SOCKET_BUFFER_SIZE
